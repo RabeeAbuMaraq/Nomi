@@ -46,6 +46,10 @@
             return "Failed to initialize extension. Please restart Safari.";
         }
         
+        if (error.message.includes('Calendar date or time is invalid')) {
+            return 'The event date or time is invalid. Try entering a specific date and time.';
+        }
+
         // Calendar errors
         if (error.message.includes('Calendar') || 
             error.message.includes('ICS')) {
@@ -77,7 +81,7 @@
     // Apply fallback defaults for missing event fields based on activity detection
     function applyEventDefaults(eventData, inputText) {
         const today = new Date();
-        const todayStr = today.toISOString().split('T')[0];
+        const todayStr = [today.getFullYear(), String(today.getMonth() + 1).padStart(2, '0'), String(today.getDate()).padStart(2, '0')].join('-');
         const lowerText = (inputText || '').toLowerCase();
         const lowerTitle = (eventData.title || '').toLowerCase();
         const combinedText = `${lowerText} ${lowerTitle}`;
@@ -107,31 +111,14 @@
             }
         }
         
-        // Ensure end_time exists and is valid (at least 1 hour after start)
-        let needsEndTime = false;
-        
         if (!eventData.end_time || eventData.end_time === eventData.start_time) {
-            needsEndTime = true;
-        } else {
-            // Validate that end_time is after start_time
-            const [startH, startM] = eventData.start_time.split(':').map(Number);
-            const [endH, endM] = eventData.end_time.split(':').map(Number);
-            const startMinutes = (startH || 0) * 60 + (startM || 0);
-            const endMinutes = (endH || 0) * 60 + (endM || 0);
-            
-            if (endMinutes <= startMinutes) {
-                needsEndTime = true;
+            if (typeof eventData.start_time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(eventData.start_time)) {
+                throw new Error('Calendar date or time is invalid');
             }
-        }
-        
-        if (needsEndTime) {
             const [hours, minutes] = eventData.start_time.split(':').map(Number);
-            const startDate = new Date();
-            startDate.setHours(hours || 0, minutes || 0, 0, 0);
-            startDate.setHours(startDate.getHours() + 1);
-            eventData.end_time = `${String(startDate.getHours()).padStart(2, '0')}:${String(startDate.getMinutes()).padStart(2, '0')}`;
+            eventData.end_time = `${String((hours + 1) % 24).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
         }
-        
+
         // Ensure optional fields exist
         if (!eventData.description) {
             eventData.description = '';
@@ -146,7 +133,7 @@
     // Extract event details from text using OpenAI API
     async function extractEventFromText(inputText) {
         const today = new Date();
-        const todayStr = today.toISOString().split('T')[0];
+        const todayStr = [today.getFullYear(), String(today.getMonth() + 1).padStart(2, '0'), String(today.getDate()).padStart(2, '0')].join('-');
         const dayOfWeek = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][today.getDay()];
         
         const prompt = `Extract event information from the following text. Return ONLY valid JSON or the word "none" if no event is detected.
@@ -222,7 +209,7 @@ ${inputText}`;
             const eventData = JSON.parse(jsonText);
 
             // If no title, we can't create a meaningful event
-            if (!eventData.title || eventData.title.trim() === '') {
+            if (typeof eventData?.title !== 'string' || eventData.title.trim() === '') {
                 return null;
             }
 
@@ -265,15 +252,27 @@ ${inputText}`;
     function generateICS(eventData) {
         const { title, description, date, start_time, end_time, location } = eventData;
         
-        // Parse date and times in local timezone
+        const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+        const timePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
+        if (!datePattern.test(date) || !timePattern.test(start_time) || !timePattern.test(end_time)) {
+            throw new Error('Calendar date or time is invalid');
+        }
+
         const [year, month, day] = date.split('-').map(Number);
-        const [startHours, startMinutes] = start_time.split(':').map(Number);
-        const [endHours, endMinutes] = end_time.split(':').map(Number);
-        
-        // Create date objects in local timezone
-        const eventStart = new Date(year, month - 1, day, startHours, startMinutes || 0, 0);
-        const eventEnd = new Date(year, month - 1, day, endHours, endMinutes || 0, 0);
-        const now = new Date();
+        function localTime(value) {
+            const [hours, minutes] = value.split(':').map(Number);
+            const result = new Date(0);
+            result.setFullYear(year, month - 1, day);
+            result.setHours(hours, minutes, 0, 0);
+            if (result.getFullYear() !== year || result.getMonth() + 1 !== month ||
+                result.getDate() !== day || result.getHours() !== hours || result.getMinutes() !== minutes) {
+                throw new Error('Calendar date or time is invalid');
+            }
+            return result;
+        }
+        const eventStart = localTime(start_time);
+        const eventEnd = localTime(end_time);
+        if (eventEnd <= eventStart) eventEnd.setDate(eventEnd.getDate() + 1);
         
         // Format dates for ICS using "floating" time (no timezone)
         function formatICSDate(date) {
@@ -288,7 +287,7 @@ ${inputText}`;
         
         const dtstart = formatICSDate(eventStart);
         const dtend = formatICSDate(eventEnd);
-        const dtstamp = formatICSDate(now);
+        const dtstamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
         
         // Generate unique ID
         const uid = `${Date.now()}@nomi.app`;
@@ -300,7 +299,7 @@ ${inputText}`;
                 .replace(/\\/g, '\\\\')
                 .replace(/;/g, '\\;')
                 .replace(/,/g, '\\,')
-                .replace(/\n/g, '\\n');
+                .replace(/\r\n|\r|\n/g, '\\n');
         }
         
         const escapedTitle = escapeICSField(title);
@@ -326,7 +325,7 @@ ${inputText}`;
             'SEQUENCE:0',
             'END:VEVENT',
             'END:VCALENDAR'
-        ].filter(line => line !== '').join('\r\n');
+        ].filter(line => line !== '').join('\r\n') + '\r\n';
         
         return icsContent;
     }

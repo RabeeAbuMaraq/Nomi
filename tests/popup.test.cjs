@@ -45,3 +45,34 @@ test('a no-event reply never creates an ICS file', async () => {
     assert.deepEqual(messages.map(m => m.name), ['parseEvent']);
     assert.match(status, /Could not detect event details/);
 });
+
+test('late events keep a next-day end and use a UTC creation timestamp', async () => {
+    const content = JSON.stringify({title: 'Late review', date: '2026-12-31', start_time: '23:30'});
+    const {messages} = await submit({success: true, content});
+    assert.match(messages[1].ics, /DTSTART:20261231T233000\r\n/);
+    assert.match(messages[1].ics, /DTEND:20270101T003000\r\n/);
+    assert.match(messages[1].ics, /DTSTAMP:\d{8}T\d{6}Z\r\n/);
+});
+
+test('invalid dates stay in the form rather than silently rolling forward', async () => {
+    const content = JSON.stringify({title: 'Review', date: '2026-02-30', start_time: '12:00', end_time: '13:00'});
+    const {messages, status, disabled} = await submit({success: true, content});
+    assert.deepEqual(messages.map(m => m.name), ['parseEvent']);
+    assert.match(status, /date or time is invalid/);
+    assert.equal(disabled, false);
+});
+
+test('multiline bilingual descriptions are kept in a single calendar property', async () => {
+    const content = JSON.stringify({title: 'Review', date: '2026-12-12', start_time: '12:00',
+        end_time: '13:00', description: 'English\rالعربية\r\nNotes, room 2'});
+    const {messages} = await submit({success: true, content});
+    assert.ok(messages[1].ics.includes('DESCRIPTION:English\\nالعربية\\nNotes\\, room 2\r\n'));
+    assert.ok(messages[1].ics.endsWith('END:VCALENDAR\r\n'));
+});
+
+test('an explicit overnight end preserves the requested time', async () => {
+    const content = JSON.stringify({title: 'Observation', date: '2026-12-12',
+        start_time: '23:00', end_time: '02:30'});
+    const {messages} = await submit({success: true, content});
+    assert.match(messages[1].ics, /DTEND:20261213T023000\r\n/);
+});
