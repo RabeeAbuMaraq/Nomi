@@ -290,7 +290,7 @@ ${inputText}`;
         const dtstamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
         
         // Generate unique ID
-        const uid = `${Date.now()}@nomi.app`;
+        const uid = `${crypto.randomUUID()}@nomi.app`;
         
         // Escape special characters for ICS format
         function escapeICSField(text) {

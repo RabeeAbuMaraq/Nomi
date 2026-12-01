@@ -178,17 +178,13 @@ class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
     // System Settings → Privacy & Security → Files and Folders → [Your App]
     private func saveAndOpenICS(icsContent: String) -> Bool {
         do {
-            // Generate unique filename using timestamp
-            let timestamp = Int(Date().timeIntervalSince1970)
-            let filename = "event_\(timestamp).ics"
-            
+            let filename = "event_\(UUID().uuidString).ics"
+
             // Create temporary file URL
             let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
             
             // Write ICS content to temporary file
             try icsContent.write(to: tempURL, atomically: true, encoding: .utf8)
-            
-            os_log("Saved ICS file to: %{public}@", log: log, type: .info, tempURL.path)
             
             // Open the file in Calendar.app
             let success = NSWorkspace.shared.open(tempURL)
@@ -202,7 +198,7 @@ class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
             return success
             
         } catch {
-            os_log("Error saving ICS file: %{public}@", log: log, type: .error, error.localizedDescription)
+            os_log("Could not save calendar import file", log: log, type: .error)
             return false
         }
     }

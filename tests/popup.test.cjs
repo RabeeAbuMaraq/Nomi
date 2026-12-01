@@ -3,6 +3,7 @@ const {readFileSync} = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
+const {webcrypto} = require('node:crypto');
 
 const source = readFileSync(path.join(__dirname, '../Nomi Extension/Resources/popup.js'), 'utf8');
 
@@ -19,7 +20,7 @@ async function submit(reply) {
             messages.push(message);
             return Promise.resolve(message.name === 'parseEvent' ? reply : {success: true});
         }}},
-        setTimeout() {}, TextEncoder, console
+        setTimeout() {}, TextEncoder, crypto: webcrypto, console
     });
     await elements.createButton.click();
     return {messages, status: elements.status.innerHTML, disabled: elements.createButton.disabled};
@@ -86,4 +87,13 @@ test('long calendar fields fold at 75 UTF-8 bytes without splitting Unicode char
     assert.match(ics, /\r\n /);
     assert.ok(ics.split('\r\n').every(line => Buffer.byteLength(line, 'utf8') <= 75));
     assert.ok(ics.replace(/\r\n /g, '').includes('DESCRIPTION:' + description + '\r\n'));
+});
+
+test('repeated exports receive different event identifiers', async () => {
+    const content = JSON.stringify({title: 'Review', date: '2026-12-12', start_time: '12:00', end_time: '13:00'});
+    const first = await submit({success: true, content});
+    const second = await submit({success: true, content});
+    const uid = result => result.messages[1].ics.match(/^UID:(.+)\r$/m)[1];
+    assert.match(uid(first), /^[\da-f-]{36}@nomi\.app$/i);
+    assert.notEqual(uid(first), uid(second));
 });
