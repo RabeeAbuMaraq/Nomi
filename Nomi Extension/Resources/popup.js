@@ -6,30 +6,6 @@
     
     const DEBUG = false;
     
-    // API key is securely stored in Swift binary and requested dynamically
-    let openAIKey = null;
-    const OPENAI_API_URL = 'https://api.openai.com/v1/chat/completions';
-    const OPENAI_MODEL = 'gpt-3.5-turbo';
-    
-    // Request API key from Swift handler on initialization
-    async function loadAPIKey() {
-        if (typeof browser !== 'undefined' && browser.runtime && browser.runtime.sendMessage) {
-            try {
-                const response = await browser.runtime.sendMessage({ name: "getAPIKey" });
-                if (response && response.success && response.key) {
-                    openAIKey = response.key;
-                } else {
-                    throw new Error('Failed to retrieve API key');
-                }
-            } catch (error) {
-                if (DEBUG) console.error('Error loading API key:', error);
-                throw new Error('Failed to load API key from native handler');
-            }
-        } else {
-            throw new Error('Message API not available');
-        }
-    }
-    
     const textInput = document.getElementById('textInput');
     const createButton = document.getElementById('createButton');
     const statusDiv = document.getElementById('status');
@@ -220,62 +196,11 @@ ${inputText}`;
         let data = null; // Declare outside try block for error handling
         
         try {
-            // Ensure API key is loaded before making request
-            if (!openAIKey) {
-                await loadAPIKey();
+            const response = await browser.runtime.sendMessage({ name: "parseEvent", prompt });
+            if (!response?.success) {
+                throw new Error(response?.error || 'Failed to fetch');
             }
-            
-            let response;
-            try {
-                response = await fetch(OPENAI_API_URL, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Authorization': `Bearer ${openAIKey}`
-                    },
-                    body: JSON.stringify({
-                        model: OPENAI_MODEL,
-                        messages: [
-                            {
-                                role: 'system',
-                                content: 'You are a calendar event extraction assistant. Return ONLY valid JSON or the exact word "none" if no event is detected. No explanations, no markdown, just JSON or "none".'
-                            },
-                            {
-                                role: 'user',
-                                content: prompt
-                            }
-                        ],
-                        temperature: 0.2,
-                        max_tokens: 350
-                    })
-                });
-            } catch (fetchError) {
-                // Handle network errors
-                if (DEBUG) console.error('Fetch error:', fetchError);
-                throw new Error('Failed to fetch');
-            }
-
-            if (!response.ok) {
-                let errorData = {};
-                try {
-                    errorData = await response.json();
-                } catch {
-                    // If JSON parsing fails, use status text
-                }
-                
-                const statusCode = response.status;
-                const errorMessage = errorData.error?.message || response.statusText;
-                
-                if (statusCode === 401 || statusCode === 403) {
-                    throw new Error(`Invalid API key (${statusCode})`);
-                } else if (statusCode === 429) {
-                    throw new Error(`Rate limit (429)`);
-                } else {
-                    throw new Error(`OpenAI API error: ${statusCode} - ${errorMessage}`);
-                }
-            }
-
-            data = await response.json();
+            data = { choices: [{ message: { content: response.content } }] };
             let content = data.choices[0]?.message?.content?.trim();
 
             if (!content) {
@@ -508,13 +433,7 @@ ${inputText}`;
         }
     });
     
-    // Initialize: Load API key and focus input
-    loadAPIKey().then(() => {
-        textInput.focus();
-        autoExpand(textInput);
-    }).catch(error => {
-        if (DEBUG) console.error('Failed to initialize:', error);
-        showError(error);
-    });
+    textInput.focus();
+    autoExpand(textInput);
     
 })();

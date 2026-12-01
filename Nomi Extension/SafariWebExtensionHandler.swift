@@ -63,23 +63,14 @@ class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
         var responseData: [String: Any] = [:]
         
         if let messageDict = message as? [String: Any] {
-            // Handle "getAPIKey" message
-            if let messageName = messageDict["name"] as? String,
-               messageName == "getAPIKey" {
-                
-                let apiKey = OPENAI_API_KEY
-                if apiKey.isEmpty {
-                    responseData = [
-                        "success": false,
-                        "error": "OpenAI API key not configured. Please set OPENAI_API_KEY environment variable or UserDefaults."
-                    ]
-                } else {
-                    responseData = [
-                        "success": true,
-                        "name": "apiKeyResponse",
-                        "key": apiKey
-                    ]
+            if messageDict["name"] as? String == "parseEvent" {
+                guard let prompt = messageDict["prompt"] as? String, !prompt.isEmpty,
+                      prompt.utf8.count <= 24_000 else {
+                    complete(context, with: ["success": false, "error": "OpenAI API error: event input is too large or empty."])
+                    return
                 }
+                parseEvent(prompt, in: context)
+                return
             }
             // Handle "saveICS" message
             else if let messageName = messageDict["name"] as? String,
@@ -114,6 +105,64 @@ class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
             ]
         }
         
+        complete(context, with: responseData)
+    }
+
+    private func parseEvent(_ prompt: String, in context: NSExtensionContext) {
+        let key = OPENAI_API_KEY
+        guard !key.isEmpty else {
+            complete(context, with: ["success": false, "error": "Invalid API key: configure OPENAI_API_KEY in the native extension."])
+            return
+        }
+
+        let messages = [
+            ["role": "system", "content": "Extract a calendar event. Return only valid JSON or the exact word none."],
+            ["role": "user", "content": prompt]
+        ]
+        let body: [String: Any] = [
+            "model": "gpt-3.5-turbo",
+            "messages": messages,
+            "temperature": 0.2,
+            "max_tokens": 350
+        ]
+        guard let payload = try? JSONSerialization.data(withJSONObject: body),
+              let endpoint = URL(string: "https://api.openai.com/v1/chat/completions") else {
+            complete(context, with: ["success": false, "error": "OpenAI API error: could not prepare request."])
+            return
+        }
+
+        var request = URLRequest(url: endpoint, timeoutInterval: 20)
+        request.httpMethod = "POST"
+        request.httpBody = payload
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        URLSession.shared.dataTask(with: request) { data, response, error in
+            guard error == nil, let status = (response as? HTTPURLResponse)?.statusCode else {
+                self.complete(context, with: ["success": false, "error": "Failed to fetch"])
+                return
+            }
+            guard (200...299).contains(status) else {
+                let message: String
+                switch status {
+                case 401, 403: message = "Invalid API key (\(status))"
+                case 429: message = "Rate limit (429)"
+                default: message = "OpenAI API error: \(status)"
+                }
+                self.complete(context, with: ["success": false, "error": message])
+                return
+            }
+            guard let data, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let choices = object["choices"] as? [[String: Any]],
+                  let message = choices.first?["message"] as? [String: Any],
+                  let content = message["content"] as? String, !content.isEmpty else {
+                self.complete(context, with: ["success": false, "error": "OpenAI API error: missing event response."])
+                return
+            }
+            self.complete(context, with: ["success": true, "content": content])
+        }.resume()
+    }
+
+    private func complete(_ context: NSExtensionContext, with responseData: [String: Any]) {
         let response = NSExtensionItem()
         if #available(iOS 15.0, macOS 11.0, *) {
             response.userInfo = [SFExtensionMessageKey: responseData]

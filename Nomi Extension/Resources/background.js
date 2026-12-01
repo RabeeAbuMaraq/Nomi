@@ -8,17 +8,10 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
     }
     
     // Forward messages to native handler (Swift)
-    if (request.name === "saveICS" || request.name === "getAPIKey" || request.text) {
+    if (request.name === "saveICS" || request.name === "parseEvent" || request.text) {
         return browser.runtime.sendNativeMessage(browser.runtime.id, request)
             .then(response => {
-                // Log response status without sensitive data
-                if (DEBUG) {
-                    if (response && response.name === "apiKeyResponse") {
-                        console.log("Native handler response: apiKeyResponse (key received)");
-                    } else {
-                        console.log("Native handler response:", response?.success ? "success" : "failure");
-                    }
-                }
+                if (DEBUG) console.log("Native handler response:", response?.success ? "success" : "failure");
                 return response;
             })
             .catch(error => {
