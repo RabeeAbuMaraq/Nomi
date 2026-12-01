@@ -306,6 +306,22 @@ ${inputText}`;
         const escapedDescription = escapeICSField(description || '');
         const escapedLocation = escapeICSField(location || '');
         
+        function foldICSLine(line) {
+            const encoder = new TextEncoder();
+            let folded = '';
+            let bytes = 0;
+            for (const character of line) {
+                const width = encoder.encode(character).length;
+                if (bytes + width > 75) {
+                    folded += '\r\n ';
+                    bytes = 1;
+                }
+                folded += character;
+                bytes += width;
+            }
+            return folded;
+        }
+
         // Build ICS content
         const icsContent = [
             'BEGIN:VCALENDAR',
@@ -325,7 +341,7 @@ ${inputText}`;
             'SEQUENCE:0',
             'END:VEVENT',
             'END:VCALENDAR'
-        ].filter(line => line !== '').join('\r\n') + '\r\n';
+        ].filter(line => line !== '').map(foldICSLine).join('\r\n') + '\r\n';
         
         return icsContent;
     }

@@ -19,7 +19,7 @@ async function submit(reply) {
             messages.push(message);
             return Promise.resolve(message.name === 'parseEvent' ? reply : {success: true});
         }}},
-        setTimeout() {}, console
+        setTimeout() {}, TextEncoder, console
     });
     await elements.createButton.click();
     return {messages, status: elements.status.innerHTML, disabled: elements.createButton.disabled};
@@ -75,4 +75,15 @@ test('an explicit overnight end preserves the requested time', async () => {
         start_time: '23:00', end_time: '02:30'});
     const {messages} = await submit({success: true, content});
     assert.match(messages[1].ics, /DTEND:20261213T023000\r\n/);
+});
+
+test('long calendar fields fold at 75 UTF-8 bytes without splitting Unicode characters', async () => {
+    const description = 'English العربية 🌐 '.repeat(18);
+    const content = JSON.stringify({title: 'Review', date: '2026-12-12', start_time: '12:00',
+        end_time: '13:00', description});
+    const {messages} = await submit({success: true, content});
+    const {ics} = messages[1];
+    assert.match(ics, /\r\n /);
+    assert.ok(ics.split('\r\n').every(line => Buffer.byteLength(line, 'utf8') <= 75));
+    assert.ok(ics.replace(/\r\n /g, '').includes('DESCRIPTION:' + description + '\r\n'));
 });
